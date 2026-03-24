@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>마스터피스 3D 주사위</title>
+    <style>
+        /* 1. 기본 설정 및 제스처 방지 */
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            /* 차분하고 모던한 다크 그레이 매트 배경 */
+            background: radial-gradient(circle at 50% 40%, #2a2a2c 0%, #111111 100%);
+            touch-action: none; /* 모바일 확대/스크롤 방지 */
+            user-select: none;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        /* 2. 탑뷰 앵글이 적용된 3D 씬 (Scene) */
+        #scene {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            perspective: 1200px;
+            transform-style: preserve-3d;
+            /* 위에서 아래를 살짝 내려다보는 테이블 시점 적용 */
+            transform: rotateX(20deg);
+        }
+
+        /* 3. 구조 분리 (1) - 부모 그룹: 평면(X, Y) 이동 담당 */
+        .die-group {
+            position: absolute;
+            width: 90px;
+            height: 90px;
+            transform-style: preserve-3d;
+            will-change: transform;
+            /* 중앙 기준점 정렬을 위해 마진 설정 */
+            margin-left: -45px;
+            margin-top: -45px;
+        }
+
+        /* 4. 구조 분리 (2) - 그림자: 바닥(Z축 고정)에 머무름 */
+        .shadow {
+            position: absolute;
+            width: 80px;
+            height: 80px;
+            background: rgba(0, 0, 0, 0.75);
+            border-radius: 50%;
+            left: 5px;
+            top: 15px;
+            /* 주사위 바닥면에 맞게 Z축 이동 (-45px) 및 바닥에 눕히기 */
+            transform: translateZ(-45px);
+            filter: blur(8px);
+            will-change: transform, opacity, filter;
+            pointer-events: none;
+        }
+
+        /* 5. 구조 분리 (3) - 주사위 메쉬: Z축 바운스 및 3D 회전 담당 */
+        .die-mesh {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            transform-style: preserve-3d;
+            will-change: transform;
+        }
+
+        /* 주사위 면 디자인 - 오프화이트 모던 스타일 */
+        .face {
+            position: absolute;
+            width: 90px;
+            height: 90px;
+            background: #f4f4f6; /* 눈이 편안한 오프화이트 */
+            border-radius: 14px;
+            /* 깔끔한 모서리 입체감 (과한 그라데이션 제거) */
+            box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.08), inset 0 0 2px rgba(0, 0, 0, 0.25);
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            grid-template-rows: repeat(3, 1fr);
+            padding: 12px;
+            
+            /* [핵심] 안티앨리어싱 및 픽셀 깨짐 보정 */
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+            outline: 1px solid transparent; 
+            background-clip: padding-box;
+        }
+
+        /* * [핵심] 면 사이의 틈새 제거: 
+         * 주사위 크기가 90px이므로 절반은 45px이어야 하지만, 
+         * 44.5px로 설정해 모서리가 아주 미세하게 교차되도록 하여 테두리 깨짐 방지 
+         */
+        .face-1 { transform: rotateY(0deg) translateZ(44.5px); }
+        .face-6 { transform: rotateY(180deg) translateZ(44.5px); }
+        .face-3 { transform: rotateY(90deg) translateZ(44.5px); }
+        .face-4 { transform: rotateY(-90deg) translateZ(44.5px); }
+        .face-5 { transform: rotateX(90deg) translateZ(44.5px); }
+        .face-2 { transform: rotateX(-90deg) translateZ(44.5px); }
+
+        /* 선명한 다크 그레이 눈금 */
+        .pip {
+            width: 18px;
+            height: 18px;
+            background: #2a2a2a;
+            border-radius: 50%;
+            box-shadow: inset 0 3px 5px rgba(0,0,0,0.6), 0 1px 1px rgba(255,255,255,0.9);
+            align-self: center;
+            justify-self: center;
+        }
+
+        /* 1번 눈금 포인트 (조금 더 크고 고급스러운 다크 레드) */
+        .face-1 .pip {
+            background: #b71c1c;
+            width: 24px;
+            height: 24px;
+        }
+
+        /* 안내 문구 */
+        .hint {
+            position: absolute;
+            bottom: 8%;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 1rem;
+            letter-spacing: 1.5px;
+            pointer-events: none;
+            transition: opacity 0.4s ease;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+        }
+        .hint.hidden { opacity: 0; }
+
+    </style>
+</head>
+<body>
+
+    <div id="scene">
+        <!-- 주사위 1 -->
+        <div class="die-group" id="group1">
+            <div class="shadow" id="shadow1"></div>
+            <div class="die-mesh" id="mesh1"></div>
+        </div>
+        
+        <!-- 주사위 2 -->
+        <div class="die-group" id="group2">
+            <div class="shadow" id="shadow2"></div>
+            <div class="die-mesh" id="mesh2"></div>
+        </div>
+    </div>
+    <div class="hint" id="hintText">화면을 가볍게 터치하여 굴리세요</div>
+
+    <script>
+        // 1. 눈금 HTML 템플릿 주입
+        const facesHTML = [
+            `<div class="face face-1"><div class="pip" style="grid-area: 2/2/3/3"></div></div>`,
+            `<div class="face face-2">
+                <div class="pip" style="grid-area: 1/1/2/2"></div>
+                <div class="pip" style="grid-area: 3/3/4/4"></div>
+             </div>`,
+            `<div class="face face-3">
+                <div class="pip" style="grid-area: 1/1/2/2"></div>
+                <div class="pip" style="grid-area: 2/2/3/3"></div>
+                <div class="pip" style="grid-area: 3/3/4/4"></div>
+             </div>`,
+            `<div class="face face-4">
+                <div class="pip" style="grid-area: 1/1/2/2"></div>
+                <div class="pip" style="grid-area: 1/3/2/4"></div>
+                <div class="pip" style="grid-area: 3/1/4/2"></div>
+                <div class="pip" style="grid-area: 3/3/4/4"></div>
+             </div>`,
+            `<div class="face face-5">
+                <div class="pip" style="grid-area: 1/1/2/2"></div>
+                <div class="pip" style="grid-area: 1/3/2/4"></div>
+                <div class="pip" style="grid-area: 2/2/3/3"></div>
+                <div class="pip" style="grid-area: 3/1/4/2"></div>
+                <div class="pip" style="grid-area: 3/3/4/4"></div>
+             </div>`,
+            `<div class="face face-6">
+                <div class="pip" style="grid-area: 1/1/2/2"></div>
+                <div class="pip" style="grid-area: 1/3/2/4"></div>
+                <div class="pip" style="grid-area: 2/1/3/2"></div>
+                <div class="pip" style="grid-area: 2/3/3/4"></div>
+                <div class="pip" style="grid-area: 3/1/4/2"></div>
+                <div class="pip" style="grid-area: 3/3/4/4"></div>
+             </div>`
+        ].join('');
+
+        document.getElementById('mesh1').innerHTML = facesHTML;
+        document.getElementById('mesh2').innerHTML = facesHTML;
+
+        // 카메라 방향(Z+)을 향하도록 하는 최종 회전 각도
+        const finalRotations = {
+            1: { rx: 0, ry: 0 },
+            2: { rx: 90, ry: 0 },
+            3: { rx: 0, ry: -90 },
+            4: { rx: 0, ry: 90 },
+            5: { rx: -90, ry: 0 },
+            6: { rx: 180, ry: 0 }
+        };
+
+        const DICE_SIZE = 90;
+        let animationFrameId = null;
+        let startTime = 0;
+        const ROLL_DURATION = 1600;
+
+        // 2. 주사위 상태 관리 클래스
+        class Dice {
+            constructor(groupId, meshId, shadowId) {
+                this.groupEl = document.getElementById(groupId);
+                this.meshEl = document.getElementById(meshId);
+                this.shadowEl = document.getElementById(shadowId);
+                
+                // 그룹의 평면 좌표 (X, Y)
+                this.x = 0; this.y = 0;
+                // 메쉬의 높이 및 회전 (Z, Rx, Ry)
+                this.z = 0; this.rx = 0; this.ry = 0;
+                
+                this.startX = 0; this.startY = 0;
+                this.startRx = 0; this.startRy = 0;
+                this.targetX = 0; this.targetY = 0;
+                this.targetRx = 0; this.targetRy = 0;
+            }
+
+            updateTransform() {
+                // 부모는 X, Y 평면 이동만 처리
+                this.groupEl.style.transform = `translate3d(${this.x}px, ${this.y}px, 0)`;
+                // 자식 메쉬는 높이(Z)와 회전 처리 (Z축 양수 방향이 카메라 쪽이므로 떠오르는 효과)
+                this.meshEl.style.transform = `translateZ(${this.z}px) rotateX(${this.rx}deg) rotateY(${this.ry}deg)`;
+                
+                // 그림자 다이내믹 렌더링 (높이 z에 비례)
+                // 주사위가 높이 뜰수록 그림자는 작아지고 흐릿해짐
+                let scale = Math.max(0.4, 1 - (this.z / 300));
+                let opacity = Math.max(0.1, 0.75 - (this.z / 200));
+                let blur = 8 + (this.z / 10);
+                this.shadowEl.style.transform = `translateZ(-45px) scale(${scale})`;
+                this.shadowEl.style.opacity = opacity;
+                this.shadowEl.style.filter = `blur(${blur}px)`;
+            }
+        }
+
+        const d1 = new Dice('group1', 'mesh1', 'shadow1');
+        const d2 = new Dice('group2', 'mesh2', 'shadow2');
+        const hintText = document.getElementById('hintText');
+
+        // 3. 고품질 타격 사운드 (Web Audio API)
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playClack(timeOffset, pitch) {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime + timeOffset;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            const filter = audioCtx.createBiquadFilter();
+            
+            osc.type = 'square'; // 경쾌한 플라스틱 부딪히는 소리
+            osc.frequency.setValueAtTime(pitch, now);
+            osc.frequency.exponentialRampToValueAtTime(pitch * 0.1, now + 0.05);
+            
+            gain.gain.setValueAtTime(0, now);
+            gain.gain.linearRampToValueAtTime(1.2, now + 0.005);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+            
+            filter.type = 'lowpass';
+            filter.frequency.value = 4500;
+            
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start(now);
+            osc.stop(now + 0.1);
+        }
+
+        function playRollSound() {
+            const hits = 5 + Math.floor(Math.random() * 4);
+            for (let i = 0; i < hits; i++) {
+                const offset = Math.pow(Math.random(), 1.5) * 1.0; 
+                const pitch = 300 + Math.random() * 250;
+                playClack(offset, pitch);
+            }
+        }
+
+        // 4. 물리 엔진 로직
+        function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+        
+        // Z축 공중 체공 (부드러운 포물선 바운스)
+        function getZBounce(t) {
+            let bounce = Math.sin(t * Math.PI) * 220 * Math.pow((1 - t), 1.5);
+            return bounce > 0 ? bounce : 0;
+        }
+
+        // 360도 이상 자연스러운 회전을 위한 목표치 계산
+        function calcTargetRot(currentRx, currentRy, targetObj) {
+            let spinsX = 2 + Math.floor(Math.random() * 2);
+            let spinsY = 2 + Math.floor(Math.random() * 2);
+            let newX = targetObj.rx + Math.round((currentRx - targetObj.rx) / 360) * 360 + (360 * spinsX * (Math.random() > 0.5 ? 1 : -1));
+            let newY = targetObj.ry + Math.round((currentRy - targetObj.ry) / 360) * 360 + (360 * spinsY * (Math.random() > 0.5 ? 1 : -1));
+            return { rx: newX, ry: newY };
+        }
+
+        function rollDice() {
+            initAudio();
+            playRollSound();
+            hintText.classList.add('hidden');
+            if (navigator.vibrate) navigator.vibrate(30);
+
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            // 화면 밖으로 나가지 않도록 마진 설정
+            const margin = 60;
+            
+            d1.targetX = margin + Math.random() * (w - margin * 2);
+            d1.targetY = margin + Math.random() * (h - margin * 2);
+
+            let attempts = 20;
+            do {
+                d2.targetX = margin + Math.random() * (w - margin * 2);
+                d2.targetY = margin + Math.random() * (h - margin * 2);
+                attempts--;
+            } while (Math.hypot(d1.targetX - d2.targetX, d1.targetY - d2.targetY) < (DICE_SIZE + 20) && attempts > 0);
+
+            const res1 = Math.floor(Math.random() * 6) + 1;
+            const res2 = Math.floor(Math.random() * 6) + 1;
+
+            const tRot1 = calcTargetRot(d1.rx, d1.ry, finalRotations[res1]);
+            d1.targetRx = tRot1.rx; d1.targetRy = tRot1.ry;
+
+            const tRot2 = calcTargetRot(d2.rx, d2.ry, finalRotations[res2]);
+            d2.targetRx = tRot2.rx; d2.targetRy = tRot2.ry;
+
+            [d1, d2].forEach(d => {
+                d.startX = d.x; d.startY = d.y;
+                d.startRx = d.rx; d.startRy = d.ry;
+            });
+
+            startTime = performance.now();
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        function animate(now) {
+            let elapsed = now - startTime;
+            let progress = elapsed / ROLL_DURATION;
+            if (progress > 1) progress = 1;
+
+            const ease = easeOutQuart(progress);
+            const zBounce = getZBounce(progress);
+
+            [d1, d2].forEach(d => {
+                d.x = d.startX + (d.targetX - d.startX) * ease;
+                d.y = d.startY + (d.targetY - d.startY) * ease;
+                d.z = zBounce;
+                d.rx = d.startRx + (d.targetRx - d.startRx) * ease;
+                d.ry = d.startRy + (d.targetRy - d.startRy) * ease;
+                d.updateTransform();
+            });
+
+            if (progress < 1) {
+                animationFrameId = requestAnimationFrame(animate);
+            } else {
+                if (navigator.vibrate) navigator.vibrate(15); // 안착 피드백
+            }
+        }
+
+        // 초기 위치 (가운데 배치)
+        function initPos() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            
+            d1.x = w / 2 - 50;
+            d1.y = h / 2;
+            d1.rx = finalRotations[1].rx; d1.ry = finalRotations[1].ry;
+            d1.updateTransform();
+
+            d2.x = w / 2 + 50;
+            d2.y = h / 2;
+            d2.rx = finalRotations[6].rx; d2.ry = finalRotations[6].ry;
+            d2.updateTransform();
+        }
+
+        window.addEventListener('resize', () => {
+            if(d1.z === 0) initPos();
+        });
+
+        // 터치 및 클릭 이벤트
+        document.body.addEventListener('pointerdown', rollDice);
+        initPos();
+
+    </script>
+</body>
+</html>
